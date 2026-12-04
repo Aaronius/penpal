@@ -16,7 +16,7 @@ const connection = connect<WindowMethods>({
       return new Promise<number>((resolve) => {
         setTimeout(() => {
           resolve(num1 / num2);
-        }, 250);
+        }, 1000);
       });
     },
   },

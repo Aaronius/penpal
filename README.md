@@ -301,8 +301,13 @@ const connection = connect({
     multiply(num1, num2) {
       return num1 * num2;
     },
-    async divide(num1, num2) {
-      return num1 / num2;
+    divide(num1, num2) {
+      // Return a promise if asynchronous processing is needed.
+      return new Promise((resolve) => {
+        setTimeout(() => {
+          resolve(num1 / num2);
+        }, 1000);
+      });
     },
     async addInParent(num1, num2) {
       const remote = await connection.promise;
