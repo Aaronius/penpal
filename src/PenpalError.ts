@@ -11,7 +11,10 @@ class PenpalError extends Error {
 }
 
 export const wrapError = (code: ErrorCode, cause: unknown): PenpalError => {
-  return new PenpalError(code, (cause as Error).message, { cause });
+  const message =
+    typeof cause === 'string' ? cause : ((cause as Error)?.message ?? code);
+
+  return new PenpalError(code, message, { cause });
 };
 
 export default PenpalError;

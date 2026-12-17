@@ -338,6 +338,31 @@ describe('connect', () => {
     });
   });
 
+  it.each([
+    { cause: null, message: 'MESSENGER_INITIALIZATION_FAILED' },
+    { cause: undefined, message: 'MESSENGER_INITIALIZATION_FAILED' },
+    { cause: 'Transport unavailable', message: 'Transport unavailable' },
+  ])(
+    'rejects and cleans up when initialize() throws $cause',
+    async ({ cause, message }) => {
+      const messenger = new MockMessenger();
+      const destroy = vi.spyOn(messenger, 'destroy');
+      messenger.initialize = () => {
+        throw cause;
+      };
+
+      const connection = connect({ messenger });
+
+      await expect(connection.promise).rejects.toBeInstanceOf(PenpalError);
+      await expect(connection.promise).rejects.toMatchObject({
+        code: 'MESSENGER_INITIALIZATION_FAILED',
+        message,
+        cause,
+      });
+      expect(destroy).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it('wraps the initialization error even when messenger cleanup also throws', async () => {
     const messenger = new MockMessenger();
     const initializationError = new Error('Could not open the transport');
