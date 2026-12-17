@@ -14,7 +14,7 @@ import {
   PortMessenger,
   WindowMessenger,
 } from '../../src/index.js';
-import type { RemoteProxy } from '../../src/index.js';
+import type { Messenger, RemoteProxy } from '../../src/index.js';
 import { CHILD_SERVER } from './constants.js';
 import type FixtureMethods from './fixtures/types/FixtureMethods.js';
 import WebWorkerMessenger from '../../src/messengers/WebWorkerMessenger.js';
@@ -98,6 +98,61 @@ describe('connection management: channels', () => {
     channelAConnection.destroy();
     channelBConnection.destroy();
   });
+
+  it.each(['explicit options', 'spread options'] as const)(
+    'delivers the handshake through a worker messenger wrapper using %s',
+    async (mode) => {
+      const worker = new Worker(getWorkerFixtureUrl('webWorkerChannels'));
+      const inner = new WebWorkerMessenger({ worker });
+      const observeMessage = vi.fn();
+      const messenger: Messenger = {
+        initialize(options) {
+          const { isMessageForConnection, log, onDisconnect, onMessage } =
+            options;
+          const forwarded =
+            mode === 'explicit options'
+              ? { isMessageForConnection, log, onDisconnect }
+              : options;
+          inner.initialize({
+            ...forwarded,
+            onMessage(data) {
+              observeMessage(data);
+              onMessage(data);
+            },
+          });
+        },
+        sendMessage: inner.sendMessage,
+        destroy: inner.destroy,
+      };
+      const connection = connect<ChannelChildMethods>({
+        messenger,
+        channel: 'A',
+        timeout: 3000,
+      });
+
+      try {
+        const remote = await connection.promise;
+        await expect(
+          remote.getChannel(new CallOptions({ timeout: 1000 })),
+        ).resolves.toBe('A');
+        expect(observeMessage).toHaveBeenCalledWith(
+          expect.objectContaining({ channel: 'A', type: 'SYN' }),
+        );
+        expect(observeMessage).toHaveBeenCalledWith(
+          expect.objectContaining({
+            channel: 'A',
+            type: expect.stringMatching(/^ACK[12]$/),
+          }),
+        );
+        expect(observeMessage).toHaveBeenCalledWith(
+          expect.objectContaining({ channel: 'A', type: 'REPLY' }),
+        );
+      } finally {
+        connection.destroy();
+        worker.terminate();
+      }
+    },
+  );
 
   it('keeps a connection working after another on the same ports is destroyed', async () => {
     const { port1, port2 } = new MessageChannel();

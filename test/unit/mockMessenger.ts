@@ -25,8 +25,6 @@ export class MockMessenger implements Messenger {
   };
 
   emit = (message: unknown): void => {
-    if (this.initializeOptions?.validateReceivedMessage(message)) {
-      this.initializeOptions.onMessage(message);
-    }
+    this.initializeOptions?.onMessage(message);
   };
 }

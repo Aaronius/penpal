@@ -7,12 +7,7 @@ import {
 import type FixtureMethods from './fixtures/types/FixtureMethods.js';
 import { CallOptions, PenpalError, Reply } from '../../src/index.js';
 import { getPageFixtureUrl } from './utils.js';
-import {
-  isAck1Message,
-  isAck2Message,
-  isMessage,
-  isSynMessage,
-} from '../../src/guards.js';
+import { isMessage } from '../../src/guards.js';
 
 const escapeRegExp = (value: string) => {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -33,12 +28,8 @@ describe('connection management: reconnect', () => {
 
     const ackPromise = waitForMessageFromSource({
       source: iframe.contentWindow!,
-      predicate(event) {
-        return (
-          isMessage(event.data) &&
-          (isAck1Message(event.data) || isAck2Message(event.data))
-        );
-      },
+      predicate: ({ data }) =>
+        isMessage(data) && (data.type === 'ACK1' || data.type === 'ACK2'),
       timeoutMessage: 'Timed out waiting for handshake ACK after reload',
     });
 
@@ -54,12 +45,8 @@ describe('connection management: reconnect', () => {
 
     const ackPromise = waitForMessageFromSource({
       source: iframe.contentWindow!,
-      predicate(event) {
-        return (
-          isMessage(event.data) &&
-          (isAck1Message(event.data) || isAck2Message(event.data))
-        );
-      },
+      predicate: ({ data }) =>
+        isMessage(data) && (data.type === 'ACK1' || data.type === 'ACK2'),
       timeoutMessage: 'Timed out waiting for handshake ACK after navigation',
     });
 
@@ -84,9 +71,7 @@ describe('connection management: reconnect', () => {
 
     const synPromise = waitForMessageFromSource({
       source: iframe.contentWindow!,
-      predicate(event) {
-        return isMessage(event.data) && isSynMessage(event.data);
-      },
+      predicate: ({ data }) => isMessage(data) && data.type === 'SYN',
       timeoutMessage: 'Timed out waiting for handshake SYN during reload',
     });
 
@@ -130,7 +115,7 @@ describe('connection management: reconnect', () => {
       const ack = waitForMessageFromSource({
         source: iframe.contentWindow!,
         predicate: ({ data }) =>
-          isMessage(data) && (isAck1Message(data) || isAck2Message(data)),
+          isMessage(data) && (data.type === 'ACK1' || data.type === 'ACK2'),
       });
       iframe.src = `${getPageFixtureUrl('general')}?reconnected`;
       await ack;
@@ -172,7 +157,7 @@ describe('connection management: reconnect', () => {
       const ack = waitForMessageFromSource({
         source: childWindow,
         predicate: ({ data }) =>
-          isMessage(data) && (isAck1Message(data) || isAck2Message(data)),
+          isMessage(data) && (data.type === 'ACK1' || data.type === 'ACK2'),
       });
       childWindow.location.href = `${url}?reconnected`;
       await ack;

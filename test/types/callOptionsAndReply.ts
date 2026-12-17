@@ -7,6 +7,7 @@ import {
   type Connection,
   type InitializeMessengerOptions,
   type Message,
+  type MessageHandler,
   type RemoteProxy,
 } from '../../src/index.js';
 
@@ -35,7 +36,8 @@ type ChildMethods = {
 
 declare const messenger: WindowMessenger;
 declare const remoteWindow: Window;
-declare const onMessage: (message: Message) => void;
+declare const onMessage: (data: unknown) => void;
+declare const isMessageForConnection: (data: unknown) => data is Message;
 declare const windowLike: {
   postMessage: (
     message: unknown,
@@ -53,16 +55,21 @@ expectTypeOf<CallOptions>().toExtend<{
 expectTypeOf<Reply>().toExtend<{
   readonly transferables: Transferable[] | undefined;
 }>();
+expectTypeOf<MessageHandler>().toEqualTypeOf<(data: unknown) => void>();
+expectTypeOf<keyof InitializeMessengerOptions>().toEqualTypeOf<
+  'isMessageForConnection' | 'log' | 'onMessage' | 'onDisconnect'
+>();
+expectTypeOf<
+  InitializeMessengerOptions['isMessageForConnection']
+>().toEqualTypeOf<typeof isMessageForConnection>();
 
-const validateReceivedMessage = (data: unknown): data is Message =>
-  Boolean(data);
 const initializeOptionsWithoutLog: InitializeMessengerOptions = {
-  validateReceivedMessage,
+  isMessageForConnection,
   onMessage,
 };
 const initializeOptionsWithUndefinedLog: InitializeMessengerOptions = {
+  isMessageForConnection,
   log: undefined,
-  validateReceivedMessage,
   onMessage,
 };
 void initializeOptionsWithoutLog;

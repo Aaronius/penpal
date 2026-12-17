@@ -194,33 +194,39 @@ for (const format of ['esm', 'cjs']) {
       assert.equal(worker.listenerCount('exit'), 0);
     });
 
-    void it('delivers valid messages until the messenger is destroyed', async (t) => {
+    void it('delivers raw payloads until the messenger is destroyed', async (t) => {
       const worker = new Worker(new URL('./fixtures/echo.js', import.meta.url));
       t.after(() => worker.terminate());
       const messenger = new NodeWorkerMessenger({ worker });
       t.after(() => messenger.destroy());
       const received = [];
-      const accepted = Promise.withResolvers();
+      const delivered = Promise.withResolvers();
       messenger.initialize({
-        validateReceivedMessage: (value) => value?.type === 'DESTROY',
-        onMessage: (message) => {
-          received.push(message);
-          accepted.resolve();
+        isMessageForConnection: () => false,
+        onMessage: (data) => {
+          received.push(data);
+          if (data?.type === 'DESTROY') {
+            delivered.resolve();
+          }
         },
       });
       // Worker messages from one endpoint arrive in order, so the DESTROY
-      // payload provides a barrier after the invalid payloads.
+      // payload shows that the worker has delivered the preceding payloads.
       worker.postMessage(null);
       worker.postMessage({ unrelated: true });
       messenger.sendMessage({ type: 'DESTROY' });
-      await accepted.promise;
-      assert.deepEqual(received, [{ type: 'DESTROY' }]);
+      await delivered.promise;
+      assert.deepEqual(received, [
+        null,
+        { unrelated: true },
+        { type: 'DESTROY' },
+      ]);
       messenger.destroy();
       assert.equal(worker.listenerCount('message'), 0);
       const ignored = once(worker, 'message');
       worker.postMessage({ type: 'DESTROY' });
       await ignored;
-      assert.equal(received.length, 1);
+      assert.equal(received.length, 3);
     });
   });
 }

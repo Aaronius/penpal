@@ -23,7 +23,6 @@ type PortMessengerOptions = {
  */
 class PortMessenger implements Messenger {
   #port: MessagePortLike | undefined;
-  #validateReceivedMessage: ((data: unknown) => data is Message) | undefined;
   #onMessage: MessageHandler | undefined;
 
   constructor({ port }: PortMessengerOptions) {
@@ -34,11 +33,7 @@ class PortMessenger implements Messenger {
     this.#port = port;
   }
 
-  initialize = ({
-    validateReceivedMessage,
-    onMessage,
-  }: InitializeMessengerOptions): void => {
-    this.#validateReceivedMessage = validateReceivedMessage;
+  initialize = ({ onMessage }: InitializeMessengerOptions): void => {
     this.#onMessage = onMessage;
     this.#port?.addEventListener('message', this.#handleMessage);
     this.#port?.start();
@@ -59,16 +54,11 @@ class PortMessenger implements Messenger {
     const port = this.#port;
     // Release the caller's port and stop dispatch before removing the listener.
     this.#port = undefined;
-    this.#validateReceivedMessage = undefined;
     this.#onMessage = undefined;
     port?.removeEventListener('message', this.#handleMessage);
   };
 
   #handleMessage = ({ data }: MessageEventLike): void => {
-    if (!this.#validateReceivedMessage?.(data)) {
-      return;
-    }
-
     this.#onMessage?.(data);
   };
 }

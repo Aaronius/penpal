@@ -977,7 +977,7 @@ Penpal is designed to run successfully on the most recent versions of Chrome, Fi
 
 `messenger: Messenger` (required)
 
-A messenger instance. Messengers handle the technical details of transmitting messages. The current available messengers are `WindowMessenger`, `WebWorkerMessenger`, `NodeWorkerMessenger`, and `PortMessenger`, though any object that complies with the Messenger interface may be used. Details related to building custom messengers are forthcoming.
+A messenger instance. Messengers handle the technical details of transmitting messages. Penpal provides `WindowMessenger`, `WebWorkerMessenger`, `NodeWorkerMessenger`, and `PortMessenger`. If you use a different way to send messages, see [Building a Custom Messenger](./docs/custom-messenger.md).
 
 `methods: object` (optional)
 

@@ -36,7 +36,6 @@ type NodeWorkerMessengerOptions = {
  */
 class NodeWorkerMessenger implements Messenger {
   #worker: NodeWorkerLike;
-  #validateReceivedMessage: ((data: unknown) => data is Message) | undefined;
   #onDisconnect: (() => void) | undefined;
   #onMessage: MessageHandler | undefined;
 
@@ -49,11 +48,9 @@ class NodeWorkerMessenger implements Messenger {
   }
 
   initialize = ({
-    validateReceivedMessage,
     onMessage,
     onDisconnect,
   }: InitializeMessengerOptions): void => {
-    this.#validateReceivedMessage = validateReceivedMessage;
     this.#onMessage = onMessage;
     this.#onDisconnect = onDisconnect;
     this.#worker.addListener('message', this.#handleMessage);
@@ -70,7 +67,6 @@ class NodeWorkerMessenger implements Messenger {
   };
 
   destroy = (): void => {
-    this.#validateReceivedMessage = undefined;
     this.#onMessage = undefined;
     this.#worker.removeListener('message', this.#handleMessage);
     if (this.#onDisconnect) {
@@ -80,10 +76,6 @@ class NodeWorkerMessenger implements Messenger {
   };
 
   #handleMessage = (data: unknown): void => {
-    if (!this.#validateReceivedMessage?.(data)) {
-      return;
-    }
-
     this.#onMessage?.(data);
   };
 }

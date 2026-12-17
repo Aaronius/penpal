@@ -193,7 +193,7 @@ export type Log = (...args: unknown[]) => void;
 /**
  * The message event properties Penpal reads from workers and message ports.
  * Describing them here avoids requiring the browser's MessageEvent type in
- * Node-only projects. The payload stays unknown until the messenger validates it.
+ * Node-only projects.
  */
 export type MessageEventLike = Event & {
   readonly data: unknown;

@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WindowMessenger from '../../src/messengers/WindowMessenger.js';
+import connect from '../../src/connect.js';
 import namespace from '../../src/namespace.js';
+import { isMessage } from '../../src/guards.js';
 import PenpalError from '../../src/PenpalError.js';
+import type Messenger from '../../src/messengers/Messenger.js';
 import type { Message } from '../../src/types.js';
 
 type MessageListener = (event: MessageEvent) => void;
@@ -28,14 +31,6 @@ class FakeHostWindow {
     }
   }
 }
-
-const validateReceivedMessage = (data: unknown): data is Message => {
-  return (
-    typeof data === 'object' &&
-    data !== null &&
-    (data as Message).namespace === namespace
-  );
-};
 
 describe('WindowMessenger', () => {
   let originalWindow: unknown;
@@ -69,7 +64,7 @@ describe('WindowMessenger', () => {
     const callback = vi.fn();
 
     messenger.initialize({
-      validateReceivedMessage,
+      isMessageForConnection: isMessage,
       onMessage: callback,
     });
 
@@ -131,7 +126,10 @@ describe('WindowMessenger', () => {
         participantId: 'abc',
       } as const;
 
-      messenger.initialize({ validateReceivedMessage, onMessage: callback });
+      messenger.initialize({
+        isMessageForConnection: isMessage,
+        onMessage: callback,
+      });
 
       fakeWindow.dispatch({
         source: remoteWindow,
@@ -152,6 +150,44 @@ describe('WindowMessenger', () => {
     },
   );
 
+  it('targets the origin of the last accepted SYN for this connection', () => {
+    const remoteWindow = { postMessage: vi.fn() } as unknown as Window;
+    const messenger = new WindowMessenger({
+      remoteWindow,
+      allowedOrigins: ['https://first.test', 'https://second.test'],
+    });
+    messenger.initialize({
+      isMessageForConnection: (data): data is Message =>
+        isMessage(data) && data.channel === 'A',
+      onMessage: vi.fn(),
+    });
+
+    const receiveSyn = (origin: string, channel: string) => {
+      fakeWindow.dispatch({
+        source: remoteWindow,
+        origin,
+        data: { namespace, channel, type: 'SYN', participantId: origin },
+        ports: [],
+      });
+    };
+    const ack = { namespace, channel: 'A', type: 'ACK1' } as const;
+
+    receiveSyn('https://first.test', 'A');
+    receiveSyn('https://second.test', 'B');
+    receiveSyn('https://blocked.test', 'A');
+    messenger.sendMessage(ack);
+    expect(remoteWindow.postMessage).toHaveBeenLastCalledWith(ack, {
+      targetOrigin: 'https://first.test',
+    });
+
+    receiveSyn('https://second.test', 'A');
+    messenger.sendMessage(ack);
+    expect(remoteWindow.postMessage).toHaveBeenLastCalledWith(ack, {
+      targetOrigin: 'https://second.test',
+    });
+    messenger.destroy();
+  });
+
   it('ignores ACK2 without a MessagePort and keeps port disconnected', () => {
     const remoteWindow = {
       postMessage: vi.fn(),
@@ -166,7 +202,7 @@ describe('WindowMessenger', () => {
     });
 
     messenger.initialize({
-      validateReceivedMessage,
+      isMessageForConnection: isMessage,
       log,
       onMessage: callback,
     });
@@ -226,7 +262,7 @@ describe('WindowMessenger', () => {
     });
 
     messenger.initialize({
-      validateReceivedMessage,
+      isMessageForConnection: isMessage,
       onMessage: vi.fn(),
     });
 
@@ -276,50 +312,91 @@ describe('WindowMessenger', () => {
     messenger.destroy();
   });
 
-  it('closes the old port when the remote starts reconnecting', async () => {
+  it('closes the old port before delivering a new participant’s SYN', async ({
+    onTestFinished,
+  }) => {
     const remoteWindow = {
       postMessage: vi.fn(),
     } as unknown as Window;
 
-    const messenger = new WindowMessenger({
+    const inner = new WindowMessenger({
       remoteWindow,
       allowedOrigins: ['*'],
     });
 
-    messenger.initialize({
-      validateReceivedMessage,
-      onMessage: vi.fn(),
-    });
+    const channel = 'test-channel';
+    const syn = { namespace, channel, type: 'SYN', participantId: '0' };
+    const reconnectSyn = { ...syn, participantId: '00' };
+    let callDuringReconnect: Promise<unknown> | undefined;
+    const messenger: Messenger = {
+      initialize(options) {
+        inner.initialize({
+          ...options,
+          onMessage(data) {
+            if (data === reconnectSyn) {
+              callDuringReconnect = remote
+                .ping()
+                .catch((error: unknown) => error);
+            }
+            options.onMessage(data);
+          },
+        });
+      },
+      sendMessage: inner.sendMessage,
+      destroy: inner.destroy,
+    };
+    const connection = connect<{ ping(): void }>({ messenger, channel });
+    onTestFinished(() => connection.destroy());
 
     fakeWindow.dispatch({
       source: remoteWindow,
       origin: 'http://remote.test',
-      data: {
-        namespace,
-        channel: undefined,
-        type: 'SYN',
-        participantId: 'abc',
-      },
+      data: syn,
+      ports: [],
+    });
+    // The remote can send a second SYN before it transfers the port in ACK2.
+    fakeWindow.dispatch({
+      source: remoteWindow,
+      origin: 'http://remote.test',
+      data: syn,
       ports: [],
     });
 
     const { port1: firstRemotePort, port2: firstMessengerPort } =
       new MessageChannel();
+    onTestFinished(() => {
+      firstRemotePort.close();
+      firstMessengerPort.close();
+    });
     const firstCloseSpy = vi.spyOn(firstMessengerPort, 'close');
+    const firstPortSendSpy = vi.spyOn(firstMessengerPort, 'postMessage');
 
     fakeWindow.dispatch({
       source: remoteWindow,
       origin: 'http://remote.test',
       data: {
         namespace,
-        channel: undefined,
+        channel,
         type: 'ACK2',
       },
       ports: [firstMessengerPort],
     });
+    const remote = await connection.promise;
+
+    fakeWindow.dispatch({
+      source: remoteWindow,
+      origin: 'http://remote.test',
+      data: { ...syn, channel: 'other-channel', participantId: '00' },
+      ports: [],
+    });
+    expect(firstCloseSpy).not.toHaveBeenCalled();
 
     const { port1: secondRemotePort, port2: secondMessengerPort } =
       new MessageChannel();
+    onTestFinished(() => {
+      secondRemotePort.close();
+      secondMessengerPort.close();
+    });
     const messagePromise = new Promise<Message>((resolve) => {
       secondRemotePort.addEventListener('message', ({ data }) => {
         resolve(data as Message);
@@ -330,23 +407,22 @@ describe('WindowMessenger', () => {
     fakeWindow.dispatch({
       source: remoteWindow,
       origin: 'http://remote.test',
-      data: {
-        namespace,
-        channel: undefined,
-        type: 'SYN',
-        participantId: 'def',
-      },
+      data: reconnectSyn,
       ports: [],
     });
 
     expect(firstCloseSpy).toHaveBeenCalledTimes(1);
+    expect(firstPortSendSpy).not.toHaveBeenCalled();
+    await expect(callDuringReconnect).resolves.toMatchObject({
+      code: 'TRANSMISSION_FAILED',
+    });
 
     fakeWindow.dispatch({
       source: remoteWindow,
       origin: 'http://remote.test',
       data: {
         namespace,
-        channel: undefined,
+        channel,
         type: 'ACK2',
       },
       ports: [secondMessengerPort],
@@ -354,7 +430,7 @@ describe('WindowMessenger', () => {
 
     messenger.sendMessage({
       namespace,
-      channel: undefined,
+      channel,
       type: 'DESTROY',
     });
 
@@ -362,10 +438,6 @@ describe('WindowMessenger', () => {
       type: 'DESTROY',
       namespace,
     });
-
-    firstRemotePort.close();
-    secondRemotePort.close();
-    messenger.destroy();
   });
 
   it('keeps existing inbound MessagePort when ACK2 has no MessagePort', async () => {
@@ -380,7 +452,7 @@ describe('WindowMessenger', () => {
     });
 
     messenger.initialize({
-      validateReceivedMessage,
+      isMessageForConnection: isMessage,
       onMessage: vi.fn(),
       log,
     });

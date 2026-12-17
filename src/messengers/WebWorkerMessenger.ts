@@ -1,18 +1,13 @@
 import type {
-  Log,
   Message,
   MessageEventLike,
   MessageEventTarget,
-  MessagePortLike,
   PenpalTransferable,
 } from '../types.js';
-import type Messenger from './Messenger.js';
-import type {
-  InitializeMessengerOptions,
-  MessageHandler,
-} from './Messenger.js';
-import { isAck2Message, isAck1Message, isSynMessage } from '../guards.js';
 import PenpalError from '../PenpalError.js';
+import type Messenger from './Messenger.js';
+import type { InitializeMessengerOptions } from './Messenger.js';
+import RpcPort from './RpcPort.js';
 
 // The minimal worker API this messenger uses internally in every environment.
 // Also used for the public `worker` option when no global Worker type is
@@ -52,15 +47,11 @@ type WebWorkerMessengerOptions = {
   worker: WorkerLike;
 };
 
-/**
- * Handles the details of communicating with a child web worker.
- */
+/** Exchanges handshake messages with a worker and uses a port for RPC. */
 class WebWorkerMessenger implements Messenger {
-  #worker: WorkerEndpoint;
-  #log: Log | undefined;
-  #validateReceivedMessage: ((data: unknown) => data is Message) | undefined;
-  #onMessage: MessageHandler | undefined;
-  #port: MessagePortLike | undefined;
+  readonly #worker: WorkerEndpoint;
+  #options: InitializeMessengerOptions | undefined;
+  readonly #rpcPort = new RpcPort((data) => this.#options?.onMessage(data));
 
   constructor({ worker }: WebWorkerMessengerOptions) {
     if (!worker) {
@@ -70,100 +61,62 @@ class WebWorkerMessenger implements Messenger {
     this.#worker = worker;
   }
 
-  initialize = ({
-    log,
-    validateReceivedMessage,
-    onMessage,
-  }: InitializeMessengerOptions): void => {
-    this.#log = log;
-    this.#validateReceivedMessage = validateReceivedMessage;
-    this.#onMessage = onMessage;
-    this.#worker.addEventListener('message', this.#handleMessage);
+  initialize = (options: InitializeMessengerOptions): void => {
+    this.#options = options;
+    this.#worker.addEventListener('message', this.#handleMessageFromWorker);
   };
 
   sendMessage = (
     message: Message,
     transferables?: PenpalTransferable[],
   ): void => {
-    if (isSynMessage(message) || isAck1Message(message)) {
+    if (message.type === 'SYN' || message.type === 'ACK1') {
       this.#worker.postMessage(message, {
         ...(transferables === undefined ? {} : { transfer: transferables }),
       });
       return;
     }
 
-    if (isAck2Message(message)) {
-      const { port1, port2 } = new MessageChannel();
-      this.#setPort(port1);
-
-      try {
+    if (message.type === 'ACK2') {
+      this.#rpcPort.createAndTransfer((remotePort) => {
         this.#worker.postMessage(message, {
-          transfer: [port2, ...(transferables || [])],
+          transfer: [remotePort, ...(transferables ?? [])],
         });
-      } catch (error) {
-        this.#destroyPort();
-        port2.close();
-        throw error;
-      }
-
+      });
       return;
     }
 
-    if (this.#port) {
-      this.#port.postMessage(message, transferables);
-      return;
-    }
-
-    throw new PenpalError(
-      'TRANSMISSION_FAILED',
-      'Cannot send message because the MessagePort is not connected',
-    );
+    this.#rpcPort.sendMessage(message, transferables);
   };
 
   destroy = (): void => {
-    this.#validateReceivedMessage = undefined;
-    this.#onMessage = undefined;
-    this.#worker.removeEventListener('message', this.#handleMessage);
-    this.#destroyPort();
+    this.#options = undefined;
+    this.#worker.removeEventListener('message', this.#handleMessageFromWorker);
+    this.#rpcPort.close();
   };
 
-  #destroyPort = () => {
-    this.#port?.removeEventListener('message', this.#handleMessage);
-    this.#port?.close();
-    this.#port = undefined;
-  };
-
-  #setPort = (port: MessagePortLike) => {
-    this.#destroyPort();
-    this.#port = port;
-    this.#port.addEventListener('message', this.#handleMessage);
-    this.#port.start();
-  };
-
-  #handleMessage = ({ ports, data }: MessageEventLike): void => {
-    if (!this.#validateReceivedMessage?.(data)) {
+  #handleMessageFromWorker = ({ data, ports }: MessageEventLike): void => {
+    const options = this.#options;
+    if (!options?.isMessageForConnection(data)) {
       return;
     }
 
-    if (isSynMessage(data)) {
-      // If we receive a SYN message and already have a port, it means
-      // the child is re-connecting, in which case we'll receive a new port.
-      // For this reason, we always make sure we destroy the existing port.
-      this.#destroyPort();
+    if (data.type === 'SYN') {
+      // A new handshake replaces the port. Close it before onMessage can
+      // trigger a call over the previous connection.
+      this.#rpcPort.close();
     }
 
-    if (isAck2Message(data)) {
+    if (data.type === 'ACK2') {
       const port = ports[0];
-
       if (!port) {
-        this.#log?.('Ignoring ACK2 because it did not include a MessagePort');
+        options.log?.('Ignoring ACK2 because it did not include a MessagePort');
         return;
       }
-
-      this.#setPort(port);
+      this.#rpcPort.attach(port);
     }
 
-    this.#onMessage?.(data);
+    options.onMessage(data);
   };
 }
 

@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import WebWorkerMessenger from '../../src/messengers/WebWorkerMessenger.js';
+import connect from '../../src/connect.js';
 import PenpalError from '../../src/PenpalError.js';
 import namespace from '../../src/namespace.js';
+import { isMessage } from '../../src/guards.js';
 import type { Message } from '../../src/types.js';
 
 type FakeMessagePort = MessagePort & {
@@ -32,14 +34,6 @@ class FakeWorker {
     }
   };
 }
-
-const validateReceivedMessage = (data: unknown): data is Message => {
-  return (
-    typeof data === 'object' &&
-    data !== null &&
-    (data as Message).namespace === namespace
-  );
-};
 
 const createFakePort = (): FakeMessagePort =>
   ({
@@ -82,7 +76,10 @@ describe('WebWorkerMessenger', () => {
     const messenger = new WebWorkerMessenger({ worker });
     const port = createFakePort();
 
-    messenger.initialize({ validateReceivedMessage, onMessage: vi.fn() });
+    messenger.initialize({
+      isMessageForConnection: isMessage,
+      onMessage: vi.fn(),
+    });
     messenger.destroy();
 
     // The fake can still invoke the listener after it has been removed.
@@ -101,7 +98,7 @@ describe('WebWorkerMessenger', () => {
     });
 
     messenger.initialize({
-      validateReceivedMessage,
+      isMessageForConnection: isMessage,
       onMessage: vi.fn(),
     });
 
@@ -142,7 +139,7 @@ describe('WebWorkerMessenger', () => {
     });
 
     messenger.initialize({
-      validateReceivedMessage,
+      isMessageForConnection: isMessage,
       onMessage: vi.fn(),
     });
 
@@ -178,32 +175,44 @@ describe('WebWorkerMessenger', () => {
     messenger.destroy();
   });
 
-  it('closes previous inbound MessagePort when ACK2 includes a replacement port', async () => {
+  it('installs a replacement port only for its own handshake', async ({
+    onTestFinished,
+  }) => {
     const worker = new FakeWorker();
     const messenger = new WebWorkerMessenger({
       worker,
     });
 
-    messenger.initialize({
-      validateReceivedMessage,
-      onMessage: vi.fn(),
-    });
+    const channel = 'test-channel';
+    const connection = connect({ messenger, channel });
+    onTestFinished(() => connection.destroy());
+    const syn = { namespace, channel, type: 'SYN', participantId: '0' };
+    worker.emit({ data: syn, ports: [] } as unknown as MessageEvent);
 
     const { port1: firstRemotePort, port2: firstMessengerPort } =
       new MessageChannel();
+    onTestFinished(() => {
+      firstRemotePort.close();
+      firstMessengerPort.close();
+    });
     const firstCloseSpy = vi.spyOn(firstMessengerPort, 'close');
 
     worker.emit({
       data: {
         namespace,
-        channel: undefined,
+        channel,
         type: 'ACK2',
       },
       ports: [firstMessengerPort],
     } as unknown as MessageEvent);
+    await connection.promise;
 
     const { port1: secondRemotePort, port2: secondMessengerPort } =
       new MessageChannel();
+    onTestFinished(() => {
+      secondRemotePort.close();
+      secondMessengerPort.close();
+    });
     const messageReceived = new Promise<Message>((resolve) => {
       secondRemotePort.addEventListener('message', ({ data }) => {
         resolve(data as Message);
@@ -212,19 +221,29 @@ describe('WebWorkerMessenger', () => {
     });
 
     worker.emit({
+      data: { namespace, channel: 'other-channel', type: 'ACK2' },
+      ports: [secondMessengerPort],
+    } as unknown as MessageEvent);
+    expect(firstCloseSpy).not.toHaveBeenCalled();
+
+    worker.emit({
+      data: { ...syn, participantId: '00' },
+      ports: [],
+    } as unknown as MessageEvent);
+    expect(firstCloseSpy).toHaveBeenCalledTimes(1);
+
+    worker.emit({
       data: {
         namespace,
-        channel: undefined,
+        channel,
         type: 'ACK2',
       },
       ports: [secondMessengerPort],
     } as unknown as MessageEvent);
 
-    expect(firstCloseSpy).toHaveBeenCalledTimes(1);
-
     messenger.sendMessage({
       namespace,
-      channel: undefined,
+      channel,
       type: 'DESTROY',
     });
 
@@ -232,10 +251,6 @@ describe('WebWorkerMessenger', () => {
       type: 'DESTROY',
       namespace,
     });
-
-    firstRemotePort.close();
-    secondRemotePort.close();
-    messenger.destroy();
   });
 
   it('keeps existing inbound MessagePort when ACK2 has no MessagePort', async () => {
@@ -246,7 +261,7 @@ describe('WebWorkerMessenger', () => {
     });
 
     messenger.initialize({
-      validateReceivedMessage,
+      isMessageForConnection: isMessage,
       onMessage: vi.fn(),
       log,
     });
@@ -298,6 +313,30 @@ describe('WebWorkerMessenger', () => {
     messenger.destroy();
   });
 
+  it('closes both ports if sending ACK2 fails', ({ onTestFinished }) => {
+    const port1 = createFakePort();
+    const port2 = createFakePort();
+    onTestFinished(mockMessageChannels([{ port1, port2 }]));
+    const worker = new FakeWorker();
+    const error = new Error('Transfer failed');
+    worker.postMessage.mockImplementation(() => {
+      throw error;
+    });
+    const messenger = new WebWorkerMessenger({ worker });
+    messenger.initialize({
+      isMessageForConnection: isMessage,
+      onMessage: vi.fn(),
+    });
+    onTestFinished(() => messenger.destroy());
+
+    expect(() =>
+      messenger.sendMessage({ namespace, channel: undefined, type: 'ACK2' }),
+    ).toThrow(error);
+    expect(port1.removeEventListener).toHaveBeenCalledTimes(1);
+    expect(port1.close).toHaveBeenCalledTimes(1);
+    expect(port2.close).toHaveBeenCalledTimes(1);
+  });
+
   it('closes previous outbound MessagePort when sending duplicate ACK2', () => {
     const firstPort = createFakePort();
     const secondPort = createFakePort();
@@ -312,7 +351,7 @@ describe('WebWorkerMessenger', () => {
 
     try {
       messenger.initialize({
-        validateReceivedMessage,
+        isMessageForConnection: isMessage,
         onMessage: vi.fn(),
       });
 

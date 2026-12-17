@@ -46,6 +46,21 @@ describe('connect', () => {
     connection.destroy();
   });
 
+  it('ignores incoming payloads outside the Penpal namespace or connection channel', async () => {
+    const messenger = new MockMessenger();
+    const connection = connect({ messenger, channel: messageBase.channel });
+
+    messenger.emit(null);
+    messenger.emit({ ...remoteSyn, namespace: 'other-namespace' });
+    messenger.emit({ ...remoteSyn, channel: 'other-channel' });
+
+    expect(messenger.sentMessages.map(({ type }) => type)).toEqual(['SYN']);
+
+    completeHandshake(messenger);
+    await connection.promise;
+    connection.destroy();
+  });
+
   it('sends DESTROY and tears down handlers when destroy() is called', async () => {
     const messenger = new MockMessenger();
     const destroySpy = vi.spyOn(messenger, 'destroy');
@@ -392,6 +407,41 @@ describe('connect', () => {
     });
     expect(consoleError).toHaveBeenCalledWith(expect.any(String), cleanupError);
   });
+
+  it.each(['SYN', 'ACK1', 'ACK2'])(
+    'skips sending %s if the logger destroys the connection before the send',
+    async (type) => {
+      const messenger = new MockMessenger();
+      const log = vi.fn();
+      const connection = connect({
+        messenger,
+        channel: messageBase.channel,
+        log,
+      });
+
+      // connect() has already sent the initial SYN. The logger can now
+      // destroy the connection while Penpal responds to the remote.
+      log.mockImplementation((event) => {
+        if (event === `Sending handshake ${type}`) {
+          connection.destroy();
+        }
+      });
+
+      if (type === 'ACK2') {
+        completeHandshake(messenger);
+      } else {
+        // A lower remote ID makes Penpal respond with SYN followed by ACK1.
+        messenger.emit({ ...remoteSyn, participantId: '0' });
+      }
+
+      await expect(connection.promise).rejects.toMatchObject({
+        code: 'CONNECTION_DESTROYED',
+      });
+      expect(messenger.sentMessages.map(({ type }) => type)).toEqual(
+        type === 'SYN' ? ['SYN', 'DESTROY'] : ['SYN', 'SYN', 'DESTROY'],
+      );
+    },
+  );
 
   it('completes the handshake and settles a call when the logger throws', async () => {
     const messenger = new MockMessenger();

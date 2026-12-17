@@ -1,22 +1,31 @@
 import type { Message, Log, PenpalTransferable } from '../types.js';
 
-/** Receives a message that has passed validateReceivedMessage. */
-export type MessageHandler = (message: Message) => void;
+/** Receives a payload from the transport. */
+export type MessageHandler = (data: unknown) => void;
 
 export type InitializeMessengerOptions = {
+  /**
+   * Checks whether the received data is a Penpal message for this
+   * connection by matching its namespace and channel.
+   *
+   * Use this before acting on a message. Messengers that only forward
+   * data can call onMessage directly.
+   */
+  isMessageForConnection: (data: unknown) => data is Message;
   /** Optional function for logging messages that help debug communication. */
   log?: Log | undefined;
   /**
-   * Checks whether a received value is a Penpal message for this connection.
-   * Pass the value to onMessage only if this returns true.
+   * Call this with each incoming payload, preserving the order in which
+   * messages are received.
    */
-  validateReceivedMessage: (data: unknown) => data is Message;
-  /** Call synchronously for each incoming message that passes validation. */
   onMessage: MessageHandler;
   /**
    * Call when the remote has permanently stopped, such as when a Node worker
-   * exits. Penpal closes the connection and rejects pending calls. This can
-   * also be called during initialization if communication is already impossible.
+   * exits. Penpal closes the connection and rejects pending calls.
+   *
+   * If the messenger discovers during initialize() that the remote has
+   * already stopped, it can call onDisconnect() and return. Penpal calls
+   * the messenger's destroy() immediately and skips the handshake.
    */
   onDisconnect?: (() => void) | undefined;
 };

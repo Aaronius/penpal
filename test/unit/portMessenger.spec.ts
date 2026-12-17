@@ -1,20 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import PortMessenger from '../../src/messengers/PortMessenger.js';
 import namespace from '../../src/namespace.js';
-import type { Message } from '../../src/types.js';
-
-const validateReceivedMessage = (data: unknown): data is Message => {
-  return (
-    typeof data === 'object' &&
-    data !== null &&
-    (data as Message).namespace === namespace
-  );
-};
+import { isMessage } from '../../src/guards.js';
 
 describe('PortMessenger', () => {
-  it('forwards only validated messages to onMessage', async ({
-    onTestFinished,
-  }) => {
+  it('forwards raw payloads to onMessage', async ({ onTestFinished }) => {
     const { port1, port2 } = new MessageChannel();
 
     const messenger = new PortMessenger({
@@ -29,8 +19,8 @@ describe('PortMessenger', () => {
     const callback = vi.fn();
 
     messenger.initialize({
+      isMessageForConnection: isMessage,
       onMessage: callback,
-      validateReceivedMessage,
     });
 
     port2.postMessage({
@@ -45,9 +35,11 @@ describe('PortMessenger', () => {
     });
 
     await vi.waitFor(() => {
-      expect(callback).toHaveBeenCalledTimes(1);
+      expect(callback).toHaveBeenCalledTimes(2);
     });
-    expect(callback).toHaveBeenCalledWith(
+    expect(callback).toHaveBeenNthCalledWith(1, { random: 'payload' });
+    expect(callback).toHaveBeenNthCalledWith(
+      2,
       expect.objectContaining({ type: 'SYN', participantId: 'participant' }),
     );
   });
@@ -67,7 +59,6 @@ describe('PortMessenger', () => {
     });
 
     const callback = vi.fn();
-    const validate = vi.fn();
     const applicationListener = vi.fn();
     const peerListener = vi.fn();
     port1.addEventListener('message', ({ data }) => applicationListener(data));
@@ -75,11 +66,8 @@ describe('PortMessenger', () => {
     port2.start();
 
     messenger.initialize({
+      isMessageForConnection: isMessage,
       onMessage: callback,
-      validateReceivedMessage(data): data is Message {
-        validate(data);
-        return validateReceivedMessage(data);
-      },
     });
 
     messenger.sendMessage({
@@ -107,7 +95,6 @@ describe('PortMessenger', () => {
     await vi.waitFor(() => {
       expect(applicationListener).toHaveBeenCalledTimes(2);
     });
-    expect(validate).not.toHaveBeenCalled();
     expect(callback).not.toHaveBeenCalled();
   });
 });

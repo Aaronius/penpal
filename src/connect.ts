@@ -168,6 +168,12 @@ const connect = <
 
     log?.(`Sending handshake ${message.type}`, message);
 
+    // The app's logger can call connection.destroy(), which tears down
+    // the messenger before sendMessage() runs.
+    if (isConnectionDestroyed) {
+      return false;
+    }
+
     try {
       messenger.sendMessage(message);
       return true;
@@ -272,13 +278,15 @@ const connect = <
     onComplete: completeHandshake,
   });
 
+  const isMessageForConnection = (data: unknown): data is Message =>
+    isMessage(data) && data.channel === channel;
+
   const initializeOptions: InitializeMessengerOptions = {
+    isMessageForConnection,
     log,
-    validateReceivedMessage: (data): data is Message =>
-      isMessage(data) && data.channel === channel,
     onDisconnect: destroyConnectionLocally,
     onMessage: (message) => {
-      if (isConnectionDestroyed) {
+      if (isConnectionDestroyed || !isMessageForConnection(message)) {
         return;
       }
 
