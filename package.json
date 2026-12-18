@@ -112,7 +112,7 @@
     "oxfmt": "0.63.0",
     "oxlint": "1.78.0",
     "oxlint-tsgolint": "7.0.2001",
-    "playwright": "^1.62.1",
+    "playwright": "^1.65.0",
     "sirv": "^3.0.2",
     "terser": "^5.49.2",
     "tsdown": "0.22.14",
