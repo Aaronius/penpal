@@ -101,22 +101,21 @@
     "src"
   ],
   "devDependencies": {
-    "@types/node": "^24.19.2",
-    "@vitest/browser": "^4.1.10",
-    "@vitest/browser-playwright": "^4.1.10",
+    "@types/node": "^26.6.12",
+    "@vitest/browser": "^5.1.2",
+    "@vitest/browser-playwright": "^5.1.2",
     "cross-env": "^10.1.0",
-    "filesize": "^11.0.22",
+    "filesize": "^11.0.37",
     "husky": "^9.1.7",
-    "lint-staged": "^17.3.0",
-    "npm-run-all2": "^8.0.4",
-    "oxfmt": "0.63.0",
-    "oxlint": "1.78.0",
-    "oxlint-tsgolint": "7.0.2001",
-    "playwright": "^1.65.0",
+    "lint-staged": "^17.7.0",
+    "npm-run-all2": "^9.1.0",
+    "oxfmt": "0.83.0",
+    "oxlint": "1.98.0",
+    "oxlint-tsgolint": "7.0.2009",
+    "playwright": "^1.66.0",
     "sirv": "^3.0.2",
-    "terser": "^5.49.2",
-    "tsdown": "0.22.14",
+    "tsdown": "0.23.10",
     "typescript": "7.0.2",
-    "vitest": "^4.1.10"
+    "vitest": "^5.1.2"
   }
 }

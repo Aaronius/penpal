@@ -44,6 +44,7 @@ export default defineConfig((inlineConfig) => {
 
       return {
         ...options,
+        comments: { annotation: !isMinified },
         entryFileNames: `[name]${isMinified ? '.min' : ''}.js`,
       };
     },
